@@ -83,3 +83,7 @@ questions from data packed into R2 (`hosting/pack.py`). `docs/sites-data.md` des
 ## Licence
 
 The code is under the MIT licence. The data keeps its own licences, above.
+
+---
+
+[For AI agents](https://jjpcodes.com/agents/real-journey-time/)
