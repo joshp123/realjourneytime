@@ -183,8 +183,49 @@ async function data(request, env, url, object, timing) {
   }
 }
 
+function referralSource(request) {
+  const referrer = request.headers.get('referer');
+  if (!referrer) return 'unknown';
+  let url;
+  try { url = new URL(referrer); } catch { return 'unknown'; }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return 'unknown';
+  const host = url.hostname.replace(/\.$/, '');
+  if (host === new URL(request.url).hostname) return 'internal';
+  if (/(^|\.)google\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/.test(host)) return 'google';
+  const sources = {
+    'x.com': 'x', 'twitter.com': 'x', 't.co': 'x', 'bing.com': 'bing',
+    'duckduckgo.com': 'duckduckgo', 'github.com': 'github', 'linkedin.com': 'linkedin',
+    'lnkd.in': 'linkedin', 'reddit.com': 'reddit', 'redd.it': 'reddit',
+    'ycombinator.com': 'hackernews', 'chatgpt.com': 'chatgpt', 'perplexity.ai': 'perplexity',
+    'claude.ai': 'claude', 'facebook.com': 'facebook', 'instagram.com': 'instagram',
+    'youtube.com': 'youtube', 'youtu.be': 'youtube',
+  };
+  if (host === 'chat.openai.com') return 'chatgpt';
+  const domain = host.split('.').slice(-2).join('.');
+  return Object.hasOwn(sources, domain) ? sources[domain] : 'other';
+}
+
+function countPage(request, response, ctx) {
+  if (!ctx || request.method !== 'GET' || response.status !== 200 ||
+      !/^text\/html\b/i.test(response.headers.get('content-type') || '')) return;
+  const { headers } = request;
+  const destination = headers.get('sec-fetch-dest');
+  if ((destination && destination !== 'document') || headers.has('next-router-prefetch') ||
+      ['purpose', 'sec-purpose', 'x-purpose', 'x-moz'].some(key => /prefetch|prerender|preview/i.test(headers.get(key) || ''))) return;
+  const ua = headers.get('user-agent') || '';
+  const automated = /bot|crawl|spider|preview|headless|lighthouse|httpclient|facebookexternalhit|fetcher|curl|wget|python|monitor|scanner|censys|chatgpt-user|claude-user|perplexity|google-extended|bytespider|slack|discord|whatsapp|telegram|skypeuripreview|meta-external|embedly|iframely|unfurl|linkexpander/i;
+  const kind = /Mozilla\//i.test(ua) && !automated.test(ua) ? 'human' : 'bot';
+  const code = request.cf?.country || headers.get('cf-ipcountry') || '';
+  const country = /^[A-Z]{2}$/.test(code) && code !== 'XX' ? code : 'ZZ';
+  const endpoint = 'https://jjpcodes.com/_site-count/realjourneytime/' + referralSource(request) + '/' + kind + '/' + country;
+  ctx.waitUntil(fetch(endpoint, {
+    redirect: 'manual',
+    headers: { 'CF-Connecting-IP': '192.0.2.1', 'X-Forwarded-For': '192.0.2.1', 'X-Real-IP': '192.0.2.1' },
+  }).catch(() => {}));
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const timing = requestTiming(env.DATA);
     const url = new URL(request.url);
     const object = objectPath(url.pathname);
@@ -219,6 +260,7 @@ export default {
       console.error('Journey data request failed', route, String(error.message));
       response = json({error: 'Journey data unavailable'}, 502);
     }
+    countPage(request, response, ctx);
     return timing.finish(request, route, response);
   },
 };
